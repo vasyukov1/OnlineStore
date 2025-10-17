@@ -1,0 +1,188 @@
+# Online Store | Backend with Apache Kafka
+
+Автор: Александр Васюков
+
+## Описание проекта “Online Store: Orders & Payments”
+
+Проект реализует базовую инфраструктуру интернет-магазина с асинхронным межсервисным взаимодействием. Система построена на микросервисной архитектуре, написана на языке Golang и предназначена для демонстрации устойчивой и масштабируемой обработки заказов и платежей.
+
+### Архитектура
+
+Проект состоит из трёх основных микросервисов:
+1.	API Gateway – маршрутизирует запросы пользователей к нужным сервисам.
+2.	Order Service – отвечает за создание заказов, просмотр списка заказов и статусов.
+3.	Payments Service – отвечает за создание, пополнение и просмотр баланса счетов пользователей.
+
+Межсервисное взаимодействие между Order Service и Payments Service реализовано через брокер сообщений Kafka, что обеспечивает асинхронность, устойчивость и возможность масштабирования.
+
+План взаимодействия:
+
+<img src="static/sample_description.png" alt="sample_description" style="width: 900px;"/>
+
+### Используемые паттерны
+- Transactional Outbox — для гарантированной доставки событий о заказах из Order Service в Kafka.
+- Transactional Inbox/Outbox — для надёжной обработки платежей и событий статуса в Payments Service.
+- Exactly-once semantics — при списании средств реализованы механизмы защиты от двойного списания.
+
+---
+
+### Базы данных
+
+Используется PostgreSQL:
+- Order Service:
+  - Таблица заказов: `id`, `user_id`, `amount`, `description`, `status`, `created_at`, `updated_at`.
+  - Outbox-таблица для событий о заказах.
+- Payments Service:
+  - Таблица счетов: `id`, `user_id`, `balance`, `created_at`, `updated_at`.
+  - Inbox/Outbox-таблицы для событий оплаты.
+
+### Асинхронная обработка заказов и оплат
+1.	Пользователь создаёт заказ через Order Service.
+2.	Order Service сохраняет заказ и событие в outbox, затем публикует его в Kafka.
+3.	Payments Service обрабатывает событие из Kafka, проверяет наличие счёта и средств, выполняет списание (или отклоняет оплату), и публикует событие статуса обратно в Kafka.
+4.	Order Service обновляет статус заказа на основании события оплаты.
+
+### Гарантии и конкурентность
+- Для предотвращения коллизий при параллельных операциях над счетом используются транзакции и атомарные SQL-инструкции.
+- Обеспечена семантика at most once (и реализованы элементы exactly once при списании средств).
+
+### Документация и тестирование
+- Для каждого микросервиса реализована Swagger-документация, доступная по адресу `/swagger/index.html`.
+- Более 15% кода покрыто unit-тестами.
+- Все сервисы упакованы в Docker-контейнеры, запуск системы осуществляется через `docker-compose.yml`.
+- Взаимодействие с Kafka по адресу: `http://<host>:<port_of_kafka>/ui/`.
+---
+
+## Запуск проекта
+
+Перед запуском заполните `.env` файлы для каждого сервиса.
+
+Скопируйте `.env.sample` и создайте свой `.env`:
+
+```bash
+cp .env.sample .env
+```
+
+### Запуск системы:
+
+```bash
+docker-compose up --build
+```
+
+### Примеры curl-запросов
+
+#### Работа со счетами
+
+- Создать счёт:
+    ```bash
+    curl -X POST "http://localhost:8080/accounts/create"
+    ```
+  
+- Пополнить счёт:
+    ```bash
+    curl -X POST http://localhost:8080/accounts/top_up \
+    -H "Content-Type: application/json" \
+    -d '{"account_id":"<account_id>","amount":<amount>}'
+    ```
+
+- Посмотреть баланс:
+    ```bash
+    curl -X GET "http://localhost:8080/accounts/<account_id>/balance"
+    ```
+  
+#### Работа с заказами
+
+- Создать заказ:
+    ```bash
+    curl -X POST http://localhost:8080/orders/create \
+    -H "Content-Type: application/json" \
+    -d '{
+    "user_id":"<account_id>",
+    "amount":<amount>,
+    "description":"<description>"
+    }'
+    ```
+
+- Получить список заказов:
+    ```bash
+    curl -X GET http://localhost:8080/orders
+    ```
+
+- Проверить статус заказа:
+  ```bash
+  curl -X GET http://localhost:8080/orders/<order_id>/status
+  ```
+
+### Swagger
+
+Для генерации и просмотра документации используйте:
+
+```bash
+cd <MICROSERVICE_NAME>
+swag init -g cmd/server/main.go -o internal/docs
+```
+
+Документация доступна по адресу: `http://localhost:<PORT>/swagger/index.html`
+
+### Тестирование кода
+
+```bash
+Перейдите в микросервис:
+cd <MICROSERVICE_NAME> 
+```
+
+Выполните следующие команды:
+
+```bash
+go test -coverprofile=coverage.out ./internal/...
+```
+
+Просмотр покрытого тестами кода:
+```bash
+go tool cover -html=coverage.out
+```
+
+Просмотр процентного покрытия тестами:
+```bash
+go tool cover -func=coverage.out
+```
+
+Процентное покрытие кода каждого сервиса >15%.
+
+---
+
+### Особенности
+- Гибкая микросервисная архитектура с асинхронным взаимодействием через Kafka.
+- Использовались принципы чистой архитектуры и DDD.
+- Гарантированная доставка и обработка событий (Transactional Outbox/Inbox).
+- Устойчивость к сбоям и защита от двойного списания средств.
+- Документация и тесты для проверки работоспособности.
+
+### Запуск и тестирование
+- Убедитесь, что все сервисы успешно стартовали через Docker Compose.
+- Проверьте работу всех API через Swagger или curl.
+- Для демонстрации асинхронности создайте заказ и проследите смену его статуса после обработки платежа.
+
+### Работа с Kafka
+```bash
+# Зайти в контейнер Kafka
+docker exec -it kafka bash
+
+# Посмотреть все топики
+kafka-topics --list --bootstrap-server localhost:29092
+
+# Посмотреть информацию о топике
+kafka-topics --describe --topic orders_responses --bootstrap-server localhost:29092
+
+# Отправить тестовое сообщение
+kafka-console-producer --topic orders_responses --bootstrap-server localhost:29092
+
+# Читать сообщения из топика
+kafka-console-consumer --topic orders_responses --from-beginning --bootstrap-server localhost:29092
+```
+
+#### Топик "Orders"
+<img src="static/kafka_1.jpg" alt="kafka_orders" style="width: 800px;"/>
+
+#### Топик "Orders Responses"
+<img src="static/kafka_1.jpg" alt="kafka_orders_responses" style="width: 800px;"/>
